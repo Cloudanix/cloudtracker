@@ -6,7 +6,7 @@ from unittest.mock import MagicMock
 import botocore.exceptions
 
 from cloudtracker.cli import delete_query_results
-from cloudtracker.datasources.athena import results_location
+from cloudtracker.datasources.athena import Athena, results_location
 
 ACCOUNT = "123456789012"
 REGION = "us-east-1"
@@ -45,6 +45,26 @@ class TestResultsLocation(unittest.TestCase):
         s3.head_bucket.return_value = head_bucket_in("eu-west-1")
 
         self.assertEqual(results_location(s3, "results-bucket", ACCOUNT, REGION), (DEFAULT, None))
+
+
+class TestQueryAthena(unittest.TestCase):
+    def test_a_query_carries_the_results_location_its_owner_and_the_workgroup(self):
+        athena = Athena.__new__(Athena)  # skip __init__, which talks to AWS
+        athena.athena = MagicMock()
+        athena.athena.start_query_execution.return_value = {"QueryExecutionId": "q-1"}
+        athena.workgroup = "primary"
+        athena.result_configuration = {
+            "OutputLocation": "s3://results-bucket/cloudtracker/",
+            "ExpectedBucketOwner": ACCOUNT,
+        }
+
+        self.assertEqual(athena.query_athena("select 1", context=None, do_not_wait=True), "q-1")
+
+        athena.athena.start_query_execution.assert_called_once_with(
+            QueryString="select 1",
+            ResultConfiguration={"OutputLocation": "s3://results-bucket/cloudtracker/", "ExpectedBucketOwner": ACCOUNT},
+            WorkGroup="primary",
+        )
 
 
 class TestDeleteQueryResults(unittest.TestCase):
