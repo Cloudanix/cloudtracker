@@ -35,8 +35,12 @@ from . import run
 
 
 def main(
-    principals, organization_id, account_id, credentials, principal_types, account_iam, datasource, logging_account
+    principals, organization_id, account_id, credentials, principal_types, account_iam, datasource, logging_account,
+    athena_results_bucket=None,
 ):
+    """athena_results_bucket: name of the bucket to write Athena query results to. With a logging
+    account the queries run there, so its bucket comes from logging_account["athenaResultsBucket"].
+    Either one is used only if it exists where the queries run (see athena.results_location)."""
     now = datetime.datetime.now()
     parser = argparse.ArgumentParser()
 
@@ -345,6 +349,10 @@ def main(
         config = {"account": {"id": account_id, "athena": {"s3_bucket": S3Bucket, "path": ""}}}
         if cloudtrail_log_paths.get("organization", {}).get("present"):
             config["account"]["athena"]["org_id"] = organization_id
+
+    results_bucket = logging_account.get("athenaResultsBucket") if logging_account else athena_results_bucket
+    if results_bucket:
+        config["account"]["athena"]["output_s3_bucket"] = results_bucket
 
     data = []
     if args:

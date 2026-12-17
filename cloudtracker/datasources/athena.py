@@ -25,6 +25,7 @@ USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 import logging
 import boto3
+import botocore.exceptions
 import time
 import json
 import re
@@ -43,6 +44,40 @@ from cloudtracker import normalize_api_call
 
 
 NUM_MONTHS_FOR_PARTITIONS = 4
+
+# Query results go under this prefix, so cleanup removes only what CloudTracker wrote and
+# leaves anything else in the results bucket alone.
+RESULTS_PREFIX = "cloudtracker/"
+
+
+def results_location(s3, bucket, account_id, region):
+    """Where Athena writes query results: (s3 location, expected bucket owner or None).
+
+    `bucket` is the results bucket the caller named (config "output_s3_bucket"). It is used only
+    when it exists in the account and region the queries run in: Athena cannot write results to
+    another region, and without the owner check a bucket of the same name in someone else's
+    account would receive them. In every other case results go to the account's default Athena
+    results bucket, as they did before the caller could name one.
+    """
+    default = "s3://aws-athena-query-results-{}-{}/{}".format(account_id, region, RESULTS_PREFIX)
+    if not bucket:
+        return default, None
+
+    try:
+        head = s3.head_bucket(Bucket=bucket, ExpectedBucketOwner=account_id)
+    except botocore.exceptions.ClientError as e:
+        logging.warning("Results bucket %s is not usable (%s), using the default results bucket", bucket, e)
+        return default, None
+
+    bucket_region = head.get("ResponseMetadata", {}).get("HTTPHeaders", {}).get("x-amz-bucket-region")
+    if bucket_region and bucket_region != region:
+        logging.warning(
+            "Results bucket %s is in %s, queries run in %s, using the default results bucket",
+            bucket, bucket_region, region,
+        )
+        return default, None
+
+    return "s3://{}/{}".format(bucket, RESULTS_PREFIX), account_id
 
 
 class Athena(object):
@@ -67,13 +102,13 @@ class Athena(object):
         if context is None:
             response = self.athena.start_query_execution(
                 QueryString=query,
-                ResultConfiguration={"OutputLocation": self.output_bucket}
+                ResultConfiguration=self.result_configuration
             )
         else:
             response = self.athena.start_query_execution(
                 QueryString=query,
                 QueryExecutionContext=context,
-                ResultConfiguration={"OutputLocation": self.output_bucket}
+                ResultConfiguration=self.result_configuration
             )
 
         if do_not_wait:
@@ -233,14 +268,6 @@ class Athena(object):
         current_account_id = identity["Account"]
         region = boto3_session.region_name
 
-        if "output_s3_bucket" in config:
-            self.output_bucket = config["output_s3_bucket"]
-        else:
-            self.output_bucket = "s3://aws-athena-query-results-{}-{}".format(
-                current_account_id, region
-            )
-        logging.info("Using output bucket: {}".format(self.output_bucket))
-
         if "workgroup" in config:
             self.workgroup = config["workgroup"]
         logging.info("Using workgroup: {}".format(self.workgroup))
@@ -259,6 +286,14 @@ class Athena(object):
         # Open connections to needed AWS services
         self.athena = boto3_session.client("athena")
         self.s3 = boto3_session.client("s3")
+
+        self.output_bucket, bucket_owner = results_location(
+            self.s3, config.get("output_s3_bucket"), current_account_id, region
+        )
+        self.result_configuration = {"OutputLocation": self.output_bucket}
+        if bucket_owner:
+            self.result_configuration["ExpectedBucketOwner"] = bucket_owner
+        logging.info("Using output bucket: {}".format(self.output_bucket))
 
         if args.skip_setup:
             logging.info("Skipping initial table creation")
