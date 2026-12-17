@@ -83,16 +83,20 @@ def results_location(s3, bucket, account_id, region):
 class Athena(object):
     athena = None
     s3 = None
-    database = "cloudtracker"
+    database = "cloudanixrightsizingdb"
     output_bucket = "aws-athena-query-results-ACCOUNT_ID-REGION"
     search_filter = ""
     table_name = ""
-    workgroup = 'primary'
+    workgroup = 'cloudanixrightsizingworkgroup'
 
     def query_athena(
-        self, query, context={"Database": database}, do_not_wait=False, skip_header=True, retry=False
+        self, query, context="default", do_not_wait=False, skip_header=True, retry=False
     ):
         logging.debug("Making query {}".format(query))
+
+        # Resolve the default context at call time so it uses the selected database
+        if context == "default":
+            context = {"Database": self.database}
 
         # if function call is not for retry we set retry as 1
         if not retry:
@@ -102,13 +106,15 @@ class Athena(object):
         if context is None:
             response = self.athena.start_query_execution(
                 QueryString=query,
-                ResultConfiguration=self.result_configuration
+                ResultConfiguration=self.result_configuration,
+                WorkGroup=self.workgroup,
             )
         else:
             response = self.athena.start_query_execution(
                 QueryString=query,
                 QueryExecutionContext=context,
-                ResultConfiguration=self.result_configuration
+                ResultConfiguration=self.result_configuration,
+                WorkGroup=self.workgroup,
             )
 
         if do_not_wait:
@@ -270,7 +276,6 @@ class Athena(object):
 
         if "workgroup" in config:
             self.workgroup = config["workgroup"]
-        logging.info("Using workgroup: {}".format(self.workgroup))
 
         if not config.get('org_id'):
             cloudtrail_log_path = "s3://{bucket}/{path}/AWSLogs/{account_id}/CloudTrail".format(
@@ -295,6 +300,16 @@ class Athena(object):
             self.result_configuration["ExpectedBucketOwner"] = bucket_owner
         logging.info("Using output bucket: {}".format(self.output_bucket))
 
+        # Fall back to the primary workgroup if the configured one doesn't exist
+        try:
+            self.athena.get_work_group(WorkGroup=self.workgroup)
+        except self.athena.exceptions.InvalidRequestException:
+            logging.warning("Workgroup {} not found, using primary".format(self.workgroup))
+            self.workgroup = "primary"
+        except Exception as e:
+            logging.warning("Could not check workgroup {}: {}".format(self.workgroup, e))
+        logging.info("Using workgroup: {}".format(self.workgroup))
+
         if args.skip_setup:
             logging.info("Skipping initial table creation")
             return
@@ -310,14 +325,26 @@ class Athena(object):
                 )
             )
 
-        # Ensure our database exists
-        self.query_athena(
-            "CREATE DATABASE IF NOT EXISTS {db} {comment}".format(
-                db=self.database, comment="COMMENT 'Created by CloudTracker'"
-            ),
-            context=None,
-        )
-
+        # Ensure our database exists. New customers have permissions scoped to
+        # cloudanixrightsizingdb, older customers to cloudtracker.
+        try:
+            self.query_athena(
+                "CREATE DATABASE IF NOT EXISTS {db} {comment}".format(
+                    db="cloudanixrightsizingdb", comment="COMMENT 'Created by Cloudanix'"
+                ),
+                context=None,
+            )
+            self.database = "cloudanixrightsizingdb"
+        except Exception as e:
+            logging.warning("Could not create database cloudanixrightsizingdb, using cloudtracker: {}".format(e))
+            self.database = "cloudtracker"
+            self.query_athena(
+                "CREATE DATABASE IF NOT EXISTS {db} {comment}".format(
+                    db="cloudtracker", comment="COMMENT 'Created by Cloudanix'"
+                ),
+                context=None,
+            )
+        logging.info("Using database: {}".format(self.database))
         #
         # Set up table
         #
