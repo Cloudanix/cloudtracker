@@ -1,10 +1,11 @@
-"""Where Athena query results are written."""
+"""Where Athena query results are written, and what cleanup deletes."""
 
 import unittest
 from unittest.mock import MagicMock
 
 import botocore.exceptions
 
+from cloudtracker.cli import delete_query_results
 from cloudtracker.datasources.athena import results_location
 
 ACCOUNT = "123456789012"
@@ -44,6 +45,43 @@ class TestResultsLocation(unittest.TestCase):
         s3.head_bucket.return_value = head_bucket_in("eu-west-1")
 
         self.assertEqual(results_location(s3, "results-bucket", ACCOUNT, REGION), (DEFAULT, None))
+
+
+class TestDeleteQueryResults(unittest.TestCase):
+    def test_deletes_every_page_under_the_prefix_only(self):
+        s3 = MagicMock()
+        s3.get_paginator.return_value.paginate.return_value = [
+            {"Contents": [{"Key": "cloudtracker/a.csv"}, {"Key": "cloudtracker/a.csv.metadata"}]},
+            {"Contents": [{"Key": "cloudtracker/b.csv"}]},
+            {},
+        ]
+        s3.delete_objects.return_value = {}
+
+        delete_query_results(s3, "s3://results-bucket/cloudtracker/")
+
+        s3.get_paginator.return_value.paginate.assert_called_once_with(Bucket="results-bucket", Prefix="cloudtracker/")
+        deleted = [k["Key"] for call in s3.delete_objects.call_args_list for k in call.kwargs["Delete"]["Objects"]]
+        self.assertEqual(deleted, ["cloudtracker/a.csv", "cloudtracker/a.csv.metadata", "cloudtracker/b.csv"])
+        # The empty last page must not send a delete with no keys, which S3 rejects.
+        self.assertEqual(s3.delete_objects.call_count, 2)
+
+    def test_reports_objects_s3_could_not_delete(self):
+        s3 = MagicMock()
+        s3.get_paginator.return_value.paginate.return_value = [{"Contents": [{"Key": "cloudtracker/a.csv"}]}]
+        s3.delete_objects.return_value = {"Errors": [{"Key": "cloudtracker/a.csv", "Code": "AccessDenied"}]}
+
+        with self.assertLogs(level="ERROR") as logs:
+            delete_query_results(s3, "s3://results-bucket/cloudtracker/")
+
+        self.assertIn("Could not delete 1 athena query results", logs.output[0])
+
+    def test_never_empties_a_whole_bucket(self):
+        s3 = MagicMock()
+
+        delete_query_results(s3, "s3://results-bucket")
+
+        s3.get_paginator.assert_not_called()
+        s3.delete_objects.assert_not_called()
 
 
 if __name__ == "__main__":
