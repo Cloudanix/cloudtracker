@@ -34,9 +34,33 @@ import logging
 from . import run
 
 
+def delete_query_results(s3_client, output_location):
+    """Delete the Athena query results under output_location (s3://bucket/prefix/).
+
+    The listing is scoped to the prefix CloudTracker writes to and is paginated, so a run removes
+    all of its own results and nothing else in the bucket.
+    """
+    bucket, _, prefix = output_location[len("s3://"):].partition("/")
+    if not prefix:
+        # Without a prefix this would empty the whole bucket, which may hold other query results.
+        return
+
+    for page in s3_client.get_paginator("list_objects_v2").paginate(Bucket=bucket, Prefix=prefix):
+        keys = [{"Key": obj["Key"]} for obj in page.get("Contents", [])]
+        if not keys:
+            continue
+        errors = s3_client.delete_objects(Bucket=bucket, Delete={"Objects": keys, "Quiet": True}).get("Errors")
+        if errors:
+            logging.error("Could not delete %d athena query results, first: %s", len(errors), errors[0])
+
+
 def main(
-    principals, organization_id, account_id, credentials, principal_types, account_iam, datasource, logging_account
+    principals, organization_id, account_id, credentials, principal_types, account_iam, datasource, logging_account,
+    athena_results_bucket=None,
 ):
+    """athena_results_bucket: name of the bucket to write Athena query results to. With a logging
+    account the queries run there, so its bucket comes from logging_account["athenaResultsBucket"].
+    Either one is used only if it exists where the queries run (see athena.results_location)."""
     now = datetime.datetime.now()
     parser = argparse.ArgumentParser()
 
@@ -346,6 +370,10 @@ def main(
         if cloudtrail_log_paths.get("organization", {}).get("present"):
             config["account"]["athena"]["org_id"] = organization_id
 
+    results_bucket = logging_account.get("athenaResultsBucket") if logging_account else athena_results_bucket
+    if results_bucket:
+        config["account"]["athena"]["output_s3_bucket"] = results_bucket
+
     data = []
     if args:
         data, output_bucket, account_iam, datasource = run(
@@ -360,19 +388,8 @@ def main(
             athena_boto3_session,
         )
         logging.info("cleaning the athena query results")
-        output_bucket = output_bucket.split("/")[-1]
         try:
-            athena_results_cleanup_boto3_session = athena_boto3_session
-            if not athena_boto3_session:
-                athena_results_cleanup_boto3_session = boto3_session
-            s3_client = athena_results_cleanup_boto3_session.client("s3")
-
-            objects = s3_client.list_objects_v2(Bucket=output_bucket)
-
-            if "Contents" in objects:
-                for obj in objects["Contents"]:
-                    s3_client.delete_object(Bucket=output_bucket, Key=obj["Key"])
-
+            delete_query_results((athena_boto3_session or boto3_session).client("s3"), output_bucket)
         except Exception as e:
             logging.error("Error while cleaning the athena query results: %s", e)
 
