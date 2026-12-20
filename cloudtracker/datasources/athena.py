@@ -83,11 +83,11 @@ def results_location(s3, bucket, account_id, region):
 class Athena(object):
     athena = None
     s3 = None
-    database = "cloudanixrightsizingdb"
+    database = "cdxrightsizingdb"
     output_bucket = "aws-athena-query-results-ACCOUNT_ID-REGION"
     search_filter = ""
     table_name = ""
-    workgroup = 'cloudanixrightsizingworkgroup'
+    workgroup = 'cdxrightsizingworkgroup'
 
     def query_athena(
         self, query, context="default", do_not_wait=False, skip_header=True, retry=False
@@ -326,17 +326,17 @@ class Athena(object):
             )
 
         # Ensure our database exists. New customers have permissions scoped to
-        # cloudanixrightsizingdb, older customers to cloudtracker.
+        # cdxrightsizingdb, older customers to cloudtracker.
         try:
             self.query_athena(
                 "CREATE DATABASE IF NOT EXISTS {db} {comment}".format(
-                    db="cloudanixrightsizingdb", comment="COMMENT 'Created by Cloudanix'"
+                    db="cdxrightsizingdb", comment="COMMENT 'Created by Cloudanix'"
                 ),
                 context=None,
             )
-            self.database = "cloudanixrightsizingdb"
+            self.database = "cdxrightsizingdb"
         except Exception as e:
-            logging.warning("Could not create database cloudanixrightsizingdb, using cloudtracker: {}".format(e))
+            logging.warning("Could not create database cdxrightsizingdb, using cloudtracker: {}".format(e))
             self.database = "cloudtracker"
             self.query_athena(
                 "CREATE DATABASE IF NOT EXISTS {db} {comment}".format(

@@ -48,6 +48,12 @@ class TestResultsLocation(unittest.TestCase):
 
 
 class TestQueryAthena(unittest.TestCase):
+    def test_default_workgroup_and_database_names(self):
+        # The role these queries run as is granted Athena and Glue access by name, so a rename
+        # here needs the same rename in the policy that grants it.
+        self.assertEqual(Athena.workgroup, "cdxrightsizingworkgroup")
+        self.assertEqual(Athena.database, "cdxrightsizingdb")
+
     def test_a_query_carries_the_results_location_its_owner_and_the_workgroup(self):
         athena = Athena.__new__(Athena)  # skip __init__, which talks to AWS
         athena.athena = MagicMock()
