@@ -42,10 +42,11 @@ setup(
     },
     install_requires=[
         "ansicolors~=1.1.8",
-        "boto3~=1.24.65",
-        "botocore~=1.27.65",
+        # Floors only: consumers pin urllib3 2.x, which botocore<1.28 forbids
+        "boto3>=1.40",
+        "botocore>=1.40",
         "jmespath~=1.0.1",
-        "pyyaml~=4.2b4",
+        "pyyaml>=6.0",
     ],
     setup_requires=["nose"],
     packages=find_packages(exclude=["tests*"]),
