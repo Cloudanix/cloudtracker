@@ -61,7 +61,7 @@ class TestCloudtracker(unittest.TestCase):
 
     def test_make_list(self):
         """Test make_list"""
-        self.assertEquals(["hello"], make_list("hello"))
+        self.assertEqual(["hello"], make_list("hello"))
 
 
     def test_get_actions_from_statement(self):
@@ -70,15 +70,15 @@ class TestCloudtracker(unittest.TestCase):
         privileges = Privileges(self.aws_api_list)
 
         stmt = {"Action": ["s3:PutObject"], "Resource": "*", "Effect": "Allow"}
-        self.assertEquals(privileges.get_actions_from_statement(stmt),
+        self.assertEqual(privileges.get_actions_from_statement(stmt),
                           {'s3:putobject': True})
 
         stmt = {"Action": ["s3:PutObject*"], "Resource": "*", "Effect": "Allow"}
-        self.assertEquals(privileges.get_actions_from_statement(stmt),
+        self.assertEqual(privileges.get_actions_from_statement(stmt),
                           {'s3:putobject': True, 's3:putobjectacl': True, 's3:putobjecttagging': True})
 
         stmt = {"Action": ["s3:*ObjectT*"], "Resource": "*", "Effect": "Allow"}
-        self.assertEquals(privileges.get_actions_from_statement(stmt),
+        self.assertEqual(privileges.get_actions_from_statement(stmt),
                           {'s3:deleteobjecttagging': True,
                            's3:getobjecttagging': True,
                            's3:getobjecttorrent': True,
@@ -94,7 +94,7 @@ class TestCloudtracker(unittest.TestCase):
                 "Resource": "*",
                 "Effect": "Deny"}
         privileges.add_stmt(stmt)
-        self.assertEquals(sorted(privileges.determine_allowed()),
+        self.assertEqual(sorted(privileges.determine_allowed()),
                           sorted(['s3:putobjecttagging', 's3:deleteobjecttagging']))
 
     def test_get_actions_from_statement_with_resources(self):
@@ -185,26 +185,26 @@ class TestCloudtracker(unittest.TestCase):
     def test_normalize_api_call(self):
         """Test normalize_api_call"""
         # Ensure the numbers at the end are removed
-        self.assertEquals(normalize_api_call('lambda', 'ListTags20170331'), 'lambda:listtags')
+        self.assertEqual(normalize_api_call('lambda', 'ListTags20170331'), 'lambda:listtags')
         # Ensure service renaming occurs
-        self.assertEquals(normalize_api_call('monitoring', 'DescribeAlarms'), 'cloudwatch:describealarms')
+        self.assertEqual(normalize_api_call('monitoring', 'DescribeAlarms'), 'cloudwatch:describealarms')
 
 
     def test_print_actor_diff(self):
         """Test print_actor_diff"""
         with capture(print_actor_diff, [], [], False) as output:
-            self.assertEquals('', output)
+            self.assertEqual('', output)
 
         # Test output when you have 3 configured users, but only two actually did anything
         with capture(print_actor_diff, ['alice', 'bob'], ['alice', 'bob', 'charlie'], False) as output:
-            self.assertEquals('  alice\n  bob\n- charlie\n', output)
+            self.assertEqual('  alice\n  bob\n- charlie\n', output)
 
 
     def test_print_diff(self):
         """Test print_diff"""
 
         with capture(print_diff, [], [], {}, False) as output:
-            self.assertEquals('', output)
+            self.assertEqual('', output)
 
         def mocked_is_recorded_by_cloudtrail(action):
             """Instead of reading the whole file, just cherry pick this one action used in the tests"""
@@ -218,7 +218,7 @@ class TestCloudtracker(unittest.TestCase):
                          ['s3:createbucket'], # performed
                          ['s3:createbucket'], # allowed
                          {'show_benign': True, 'show_used': False, 'show_unknown': True}, False) as output:
-                self.assertEquals('  s3:createbucket\n', output)
+                self.assertEqual('  s3:createbucket\n', output)
 
         # 3 actions allowed, one is used, one is unused, and one is unknown; show all
         with patch('cloudtracker.is_recorded_by_cloudtrail', side_effect=mocked_is_recorded_by_cloudtrail):
@@ -226,7 +226,7 @@ class TestCloudtracker(unittest.TestCase):
                          ['s3:createbucket', 'sts:getcalleridentity'], # performed
                          ['s3:createbucket', 's3:putobject', 's3:deletebucket'], # allowed
                          {'show_benign': True, 'show_used': False, 'show_unknown': True}, False) as output:
-                self.assertEquals('  s3:createbucket\n- s3:deletebucket\n? s3:putobject\n', output)
+                self.assertEqual('  s3:createbucket\n- s3:deletebucket\n? s3:putobject\n', output)
 
         # Same as above, but only show the used one
         with patch('cloudtracker.is_recorded_by_cloudtrail', side_effect=mocked_is_recorded_by_cloudtrail):
@@ -234,7 +234,7 @@ class TestCloudtracker(unittest.TestCase):
                          ['s3:createbucket', 'sts:getcalleridentity'], # performed
                          ['s3:createbucket', 's3:putobject', 's3:deletebucket'], # allowed
                          {'show_benign': True, 'show_used': True, 'show_unknown': True}, False) as output:
-                self.assertEquals('  s3:createbucket\n', output)
+                self.assertEqual('  s3:createbucket\n', output)
 
         # Hide the unknown
         with patch('cloudtracker.is_recorded_by_cloudtrail', side_effect=mocked_is_recorded_by_cloudtrail):
@@ -242,7 +242,7 @@ class TestCloudtracker(unittest.TestCase):
                          ['s3:createbucket', 'sts:getcalleridentity'], # performed
                          ['s3:createbucket', 's3:putobject', 's3:deletebucket'], # allowed
                          {'show_benign': True, 'show_used': False, 'show_unknown': False}, False) as output:
-                self.assertEquals('  s3:createbucket\n- s3:deletebucket\n', output)
+                self.assertEqual('  s3:createbucket\n- s3:deletebucket\n', output)
 
     # Role IAM policy to be used in different tests
     role_iam = {
@@ -301,7 +301,7 @@ class TestCloudtracker(unittest.TestCase):
             "Policies": []
         }
 
-        self.assertEquals(self.role_iam, get_role_iam("test_role", account_iam))
+        self.assertEqual(self.role_iam, get_role_iam("test_role", account_iam))
 
 
     def test_get_role_allowed_actions(self):
@@ -314,5 +314,5 @@ class TestCloudtracker(unittest.TestCase):
         }
 
         aws_api_list = read_aws_api_list()
-        self.assertEquals(sorted(['s3:putobject', 'kms:describekey', 'kms:decrypt', 's3:putobjectacl']),
+        self.assertEqual(sorted(['s3:putobject', 'kms:describekey', 'kms:decrypt', 's3:putobjectacl']),
                           sorted(get_role_allowed_actions(aws_api_list, self.role_iam, account_iam)))
