@@ -6,7 +6,7 @@ from unittest.mock import MagicMock
 import botocore.exceptions
 
 from cloudtracker.cli import delete_query_results
-from cloudtracker.datasources.athena import Athena, results_location
+from cloudtracker.datasources.athena import Athena, choose_workgroup, results_location
 
 ACCOUNT = "123456789012"
 REGION = "us-east-1"
@@ -47,11 +47,44 @@ class TestResultsLocation(unittest.TestCase):
         self.assertEqual(results_location(s3, "results-bucket", ACCOUNT, REGION), (DEFAULT, None))
 
 
+class TestChooseWorkgroup(unittest.TestCase):
+    def test_named_workgroup_when_the_role_can_read_it(self):
+        athena = MagicMock()
+
+        self.assertEqual(choose_workgroup(athena, "cdxrightsizing-src1"), "cdxrightsizing-src1")
+        athena.get_work_group.assert_called_once_with(WorkGroup="cdxrightsizing-src1")
+
+    def test_primary_when_no_workgroup_is_named(self):
+        athena = MagicMock()
+
+        self.assertEqual(choose_workgroup(athena, None), "primary")
+        self.assertEqual(choose_workgroup(athena, "primary"), "primary")
+        athena.get_work_group.assert_not_called()
+
+    def test_primary_when_the_named_workgroup_is_missing(self):
+        # A stack rendered before the per-source workgroup existed.
+        athena = MagicMock()
+        athena.get_work_group.side_effect = botocore.exceptions.ClientError(
+            {"Error": {"Code": "InvalidRequestException"}}, "GetWorkGroup"
+        )
+
+        self.assertEqual(choose_workgroup(athena, "cdxrightsizing-src1"), "primary")
+
+    def test_primary_when_the_role_may_not_read_the_named_workgroup(self):
+        # Older stacks grant Athena on primary only: the lookup is denied, not "missing".
+        athena = MagicMock()
+        athena.get_work_group.side_effect = botocore.exceptions.ClientError(
+            {"Error": {"Code": "AccessDeniedException"}}, "GetWorkGroup"
+        )
+
+        self.assertEqual(choose_workgroup(athena, "cdxrightsizing-src1"), "primary")
+
+
 class TestQueryAthena(unittest.TestCase):
     def test_default_workgroup_and_database_names(self):
-        # The role these queries run as is granted Athena and Glue access by name, so a rename
-        # here needs the same rename in the policy that grants it.
-        self.assertEqual(Athena.workgroup, "cdxrightsizingworkgroup")
+        # The role these queries run as is granted Glue access by name, so a rename here needs the
+        # same rename in the policy that grants it. The workgroup comes from the caller.
+        self.assertEqual(Athena.workgroup, "primary")
         self.assertEqual(Athena.database, "cdxrightsizingdb")
 
     def test_a_query_carries_the_results_location_its_owner_and_the_workgroup(self):
