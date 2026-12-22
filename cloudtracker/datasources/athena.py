@@ -49,6 +49,29 @@ NUM_MONTHS_FOR_PARTITIONS = 4
 # leaves anything else in the results bucket alone.
 RESULTS_PREFIX = "cloudtracker/"
 
+# Every account has it. Used when the caller names no workgroup, or the named one is unusable.
+PRIMARY_WORKGROUP = "primary"
+
+
+def choose_workgroup(athena, workgroup):
+    """Workgroup the queries run in: the named one if this role can read it, else primary.
+
+    The onboarding stack creates the named workgroup and grants Athena on it alone. Stacks
+    rendered before it existed have no such workgroup and grant primary instead, so a missing
+    workgroup (InvalidRequestException) or one the role may not read (AccessDenied) falls back
+    to primary. Falling back on any error keeps queries off a workgroup that is not there.
+    """
+    # ponytail: primary fallback only serves stacks not yet updated; drop it once every stack
+    # carries its own workgroup.
+    if not workgroup or workgroup == PRIMARY_WORKGROUP:
+        return PRIMARY_WORKGROUP
+    try:
+        athena.get_work_group(WorkGroup=workgroup)
+        return workgroup
+    except Exception as e:
+        logging.warning("Workgroup {} unavailable, using primary: {}".format(workgroup, e))
+        return PRIMARY_WORKGROUP
+
 
 def results_location(s3, bucket, account_id, region):
     """Where Athena writes query results: (s3 location, expected bucket owner or None).
@@ -87,7 +110,7 @@ class Athena(object):
     output_bucket = "aws-athena-query-results-ACCOUNT_ID-REGION"
     search_filter = ""
     table_name = ""
-    workgroup = 'cdxrightsizingworkgroup'
+    workgroup = PRIMARY_WORKGROUP
 
     def query_athena(
         self, query, context="default", do_not_wait=False, skip_header=True, retry=False
@@ -300,14 +323,7 @@ class Athena(object):
             self.result_configuration["ExpectedBucketOwner"] = bucket_owner
         logging.info("Using output bucket: {}".format(self.output_bucket))
 
-        # Fall back to the primary workgroup if the configured one doesn't exist
-        try:
-            self.athena.get_work_group(WorkGroup=self.workgroup)
-        except self.athena.exceptions.InvalidRequestException:
-            logging.warning("Workgroup {} not found, using primary".format(self.workgroup))
-            self.workgroup = "primary"
-        except Exception as e:
-            logging.warning("Could not check workgroup {}: {}".format(self.workgroup, e))
+        self.workgroup = choose_workgroup(self.athena, self.workgroup)
         logging.info("Using workgroup: {}".format(self.workgroup))
 
         if args.skip_setup:

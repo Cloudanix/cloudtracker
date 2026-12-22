@@ -56,11 +56,15 @@ def delete_query_results(s3_client, output_location):
 
 def main(
     principals, organization_id, account_id, credentials, principal_types, account_iam, datasource, logging_account,
-    athena_results_bucket=None,
+    athena_results_bucket=None, athena_workgroup=None,
 ):
     """athena_results_bucket: name of the bucket to write Athena query results to. With a logging
     account the queries run there, so its bucket comes from logging_account["athenaResultsBucket"].
-    Either one is used only if it exists where the queries run (see athena.results_location)."""
+    Either one is used only if it exists where the queries run (see athena.results_location).
+
+    athena_workgroup: Athena workgroup the queries run in (the onboarding stack's own). With a
+    logging account it comes from logging_account["awsRightSizingAthenaWorkgroup"]. Missing or unreadable ->
+    primary (see athena.choose_workgroup)."""
     now = datetime.datetime.now()
     parser = argparse.ArgumentParser()
 
@@ -373,6 +377,10 @@ def main(
     results_bucket = logging_account.get("athenaResultsBucket") if logging_account else athena_results_bucket
     if results_bucket:
         config["account"]["athena"]["output_s3_bucket"] = results_bucket
+    # Queries run in the logging account when there is one, so they use that account's workgroup.
+    workgroup = logging_account.get("awsRightSizingAthenaWorkgroup") if logging_account else athena_workgroup
+    if workgroup:
+        config["account"]["athena"]["workgroup"] = workgroup
 
     data = []
     if args:
